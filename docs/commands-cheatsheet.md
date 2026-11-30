@@ -187,8 +187,16 @@ scripts/test-cpu-credits.sh # offline stub test
 
 ## Phase 3 environments and checks (verified)
 ```bash
+kubectl get endpointslices -n <ns> -l kubernetes.io/service-name=<svc> -o jsonpath='{.items[*].endpoints[*].addresses[*]}'   # pod IPs behind a Service (Endpoints API is deprecated)
+kubectl get policyendpoints -A                                        # what the VPC CNI will enforce
 scripts/test-env.sh up|status|down                                   # ephemeral test environment (browse variant verified)
 kubectl get gateway -n envoy-gateway-system                          # public and admin addresses
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 http://<address>/   # 000 = timed out
 ```
 Image ownership one-liner: `docs/phases/03-application.md`, section 4.
+NetworkPolicy (VPC CNI):
+```bash
+kubectl -n kube-system get ds aws-node -o jsonpath='{.spec.template.spec.containers[1].args[1]}'          # --enable-network-policy=true
+kubectl -n kube-system get configmap amazon-vpc-cni -o jsonpath='{.data.enable-network-policy-controller}'  # true
+```
+Reading failures: reset/EOF = stale connection (restart the client); timeout = blocked by policy.

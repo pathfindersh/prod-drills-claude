@@ -96,7 +96,7 @@ Entrances: see below. Validate charts: `scripts/validate-charts.sh dev`
 Public load balancer: shop at `/` (prod), `/dev/`, `/test/`. Admin load balancer: `/argocd/`, `/grafana/`, open only to
 your public IP (detected by `up`; override with `ADMIN_CIDR`, add team ranges in `gateway.admin.extraCidrs`).
 Plain HTTP until TLS. Test is ephemeral: `scripts/test-env.sh up|down`. Offline checks:
-`scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`. NetworkPolicy objects exist but are not enforced yet.
+`scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`. NetworkPolicies are enforced (`enable_network_policy`); check with `scripts/netpol-proof.sh`.
 On kodekloud the playground can delete the cluster; see `scripts/checker-audit.sh` and the lab log.
 
 ## Storage

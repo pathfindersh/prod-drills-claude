@@ -15,6 +15,7 @@ git repo --> root app --> platform apps + ApplicationSet online-boutique (servic
  allow-listed IP --> admin NLB --> Envoy (Gateway "admin")  /argocd/  -> argocd
                                                             /grafana/ -> monitoring
 
+ NetworkPolicy enforced by the VPC CNI (ingress policies per service)
  3 x t3.medium, 17 pods/node: 43 pods steady, 49 with the browse test
  kodekloud: gp2 disks, 20GiB root, default StorageClass gp2-csi, EKS audit log -> CloudWatch
 ```
@@ -32,6 +33,8 @@ git repo --> root app --> platform apps + ApplicationSet online-boutique (servic
 | `platform/storage/` | StorageClasses; the default is a per-environment value |
 | `infra/terraform/` | Node disk type/size, prefix delegation switch, `cluster_log_types`, `templates/user_data.tpl` |
 | `bootstrap.sh` | Admin IP detection, safer `down` (exit 3 when leftovers), session timer, CPU credits in `status`, pod snapshots |
+| `scripts/cni-prefix-delegation.sh`, `enable_network_policy` | CNI settings applied before nodes join, including NetworkPolicy enforcement |
+| `scripts/netpol-proof.sh` | Live three-state enforcement proof |
 | `scripts/test-env.sh` | Ephemeral test environment |
 | `scripts/checker-audit.sh`, `scripts/snapshot-pods.sh` | Evidence about the playground checker |
 | `scripts/validate-*.sh`, `scripts/check-*.sh`, `scripts/test-*.sh` | Offline checks and stub tests |
@@ -72,6 +75,7 @@ done
 # Admin entrance, from the allow-listed address
 ADM=$(kubectl get gateway admin -n envoy-gateway-system -o jsonpath='{.status.addresses[0].value}')
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$ADM/argocd/"     # 200
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --max-time 10 "http://$ADM/grafana/"   # 302 .../grafana/login (which answers 200)
 # Same two URLs from AWS CloudShell (an outside address; paste the two hostnames there)
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$PUB/"            # 200  (positive control)
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$ADM/argocd/"     # 000  (timeout: blocked)
@@ -93,7 +97,22 @@ scripts/test-env.sh down      # -> test removed; /test answers 503 again   (43 p
 aws ec2 describe-volumes --region us-east-1 --filters Name=tag:kubernetes.io/created-for/pvc/namespace,Values=shop-test \
   --query 'Volumes[].[VolumeId,State]' --output text                                # prints nothing
 ```
-Not verified: admin `/grafana/`, the node security group rules, the 8-pod order variant, an order placed in prod or dev through the public entrance, NetworkPolicy enforcement.
+In the browser, an order placed through the public entrance succeeded on `/` and on `/dev/`.
+
+NetworkPolicy enforcement, switched on by hand in Lab 3 (`probe`: a temporary pod from the redis image with no app label):
+```bash
+kubectl -n shop-dev exec probe -- sh -c 'getent hosts redis-cart; timeout 5 redis-cli -h redis-cart ping; echo "exit=$?"'   # before: PONG, exit=0
+kubectl -n kube-system patch configmap amazon-vpc-cni --type=merge -p '{"data":{"enable-network-policy-controller":"true"}}'
+kubectl get policyendpoints -A                                                  # 21 objects after ~1 min
+kubectl -n kube-system patch ds aws-node --type=json -p '[{"op":"test","path":"/spec/template/spec/containers/1/args/1","value":"--enable-network-policy=false"},{"op":"replace","path":"/spec/template/spec/containers/1/args/1","value":"--enable-network-policy=true"}]'
+kubectl -n kube-system rollout status ds/aws-node --timeout=180s
+kubectl -n shop-dev exec probe -- sh -c 'getent hosts redis-cart; timeout 5 redis-cli -h redis-cart ping; echo "exit=$?"'   # after: exit=143 (blocked)
+kubectl -n shop-dev label pod probe app.kubernetes.io/name=cartservice          # same command now: PONG, exit=0
+kubectl -n shop-dev label pod probe app.kubernetes.io/name-                     # same command now: exit=143
+# then restart the client Deployments one at a time (kubectl -n <ns> rollout restart deployment/<name>)
+```
+
+Not verified: the node security group rules, the 8-pod order variant, enforcement set at node creation by the code (`up` on a fresh cluster) and `scripts/netpol-proof.sh`.
 
 ## 5. Problems hit and fixes
 | error message | root cause | command that failed | command that worked | lesson |
@@ -103,6 +122,8 @@ Not verified: admin `/grafana/`, the node security group rules, the 8-pod order 
 | Leftover check found an orphaned EBS volume (`data-redis-cart-0`) after `down` on an externally deleted cluster | The EBS CSI driver creates the volume outside Terraform and only the in-cluster controller (gone) would delete it; our PVC cleanup step was skipped because there was no cluster | (none; `down` completed, leftover check reported it) | Owner confirmed the volume's tags were ours, then deleted it manually; leftover check clean afterwards | `down` must handle a missing cluster by deleting leftover volumes tagged for this cluster, never untagged ones |
 | Nodes launched but never joined the cluster (instances running, no nodes in `kubectl get nodes`) after `up` with the toggle commit | The rendered `user_data` was indented 4 spaces on EVERY line (`    MIME-Version: 1.0`): a heredoc with `%{ if }` directives had its `<<-` indentation stripping computed wrongly, so the MIME multipart was unparseable and nodeadm never received its NodeConfig. My isolated render test compared content and printed the indentation without my noticing; it did not pin exact bytes | `terraform apply` with the `<<-EOT` + `%{~ if ~}` heredoc in `nodes.tf` | `user_data` now comes from `templates/user_data.tpl` (column 0) via `templatefile()`; `scripts/test-user-data.sh` asserts line 1 is exactly `MIME-Version: 1.0` and byte-identity with golden files from the known-good git versions (on = `b00f01a`, off = `29ef43d`) for both toggle values; verified to FAIL on an indented template | A test must pin the exact bytes of anything a boot-time parser consumes; never put template directives inside an indented heredoc; run `scripts/test-user-data.sh` after any change to node user_data. VERIFIED in the lab: new launch template applied, 3 broken instances terminated, replacements joined with 17 pods each |
 | `up` skipped the Argo install after a failed first install, then `root.yaml` failed (no `Application` kind) | `helm status argocd` succeeds for a release in `STATUS: failed`, so `up` thought Argo was installed; nothing usable had been installed (no CRDs) | `./bootstrap.sh up --env kodekloud` (second run) | `helm uninstall argocd -n argocd` then `./bootstrap.sh up --env kodekloud` (fresh OCI install, 18 apps Synced/Healthy, 6m1s). Code now does this itself: skip only if `deployed`, otherwise warn + uninstall + reinstall (stub-tested) | A release's existence is not its health; check `.info.status` |
+| Order page says "We've sent you a confirmation email" in `dev`, which has no `emailservice` | The page text is fixed; checkout treats the email as best-effort: on error it only logs a warning (`name resolver error: produced zero addresses`) and returns success | Placing an order on `/dev/` | Not fixed (finding, see the lab log) | A successful response can hide a failed side effect; a warning nobody watches is silence |
+| "reset by peer", "EOF", "failed to get product" right after enabling NetworkPolicy enforcement, with correct policies | Connections opened before enforcement started (gRPC keeps them for a long time) | Enabling enforcement under running pods | `kubectl -n <ns> rollout restart deployment/<client>`, one at a time. Code now enables it before nodes join | Reset/EOF = stale connection; timeout = policy block |
 | Admin deny test from a phone on mobile data proved nothing | The public shop failed from the phone too; likely the browser upgraded to HTTPS and the load balancers only speak HTTP | Opening the URLs in the phone browser | From AWS CloudShell: `curl` public `/` (200, control) then admin `/argocd/` (`000`) | A negative test needs a positive control from the same vantage point |
 | Both entrance load balancers disappeared minutes after `up` (Services and Gateways still showed the old hostnames, Argo still `Synced Healthy`, 0 load balancers in AWS) | CloudTrail: the playground checker `ConfigRuleCheckerSession540890` deleted both **Classic** ELBs (the in-tree default) at 16:34:58-59. The cluster stayed ACTIVE | `up` with Envoy Gateway's default LoadBalancer Services | In-tree **NLB** (survived ~44 min, see session 6 results) via `service.beta.kubernetes.io/aws-load-balancer-type: nlb` (`serviceAnnotations` in `platform/gateway/values.yaml`), then delete the two Services so they are recreated (the controller does not notice a load balancer deleted behind its back). Result: see the decision section | Kubernetes status is not proof that a cloud resource exists: check the cloud API; playgrounds may delete resource types |
 | Two security groups left behind after a "clean" `down`: `sg-02882ab47e90eea74` (`k8s-elb-a09d0777...`, admin) and `sg-02ca924bb95bdaf34` (`k8s-elb-a7129fa9...`, public), both tagged `kubernetes.io/cluster/demo-eks=owned` | They belonged to the Classic ELBs the checker deleted directly in AWS. Likely (not proven): the in-tree controller only removes an ELB's security group when it deletes that ELB itself. `leftover_check` never looks at security groups (and checks only `elbv2`, not Classic ELBs) | `./bootstrap.sh down --env kodekloud` -> reported clean | Fixed in code (ran on real AWS since: `down` reported leftover NLBs and the EKS cluster security group and exited 3): `leftover_check` also reports security groups tagged for the cluster or named `k8s-elb-*` and Classic ELBs (report only, no auto-delete), and any failed describe call is reported as `could not check <thing>` and is never shown as clean; `down` exits 3 when the check is not clean; the load balancer wait treats a failed call as "still there" and stops with the AWS error (before, a failed `elbv2` call plus an empty Classic list read as "gone") (`scripts/test-leftover-check.sh`, `scripts/test-down.sh`). Manual check: `aws ec2 describe-security-groups --region us-east-1 --filters Name=group-name,Values=k8s-*` | A "clean" teardown is only as good as the list of resource types it checks; in a long-lived account these accumulate |
@@ -119,6 +140,7 @@ Not verified: admin `/grafana/`, the node security group rules, the 8-pod order 
 - Offline: `scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`, `for t in scripts/test-*.sh; do "$t" || echo "FAILED $t"; done`.
 - Public entrance: the loop in section 4. Admin: 200 from the listed address **and** a timeout from CloudShell while CloudShell still gets 200 from the public one.
 - Ownership: the command in section 4 ends with `not-ours 0` and a total above 0.
+- NetworkPolicy: `scripts/netpol-proof.sh` (stub-tested, not yet run on a cluster) should end with three `ok` lines: blocked, allowed when labelled, blocked.
 - Argo runs `helm template`: `helm list -A` shows no shop releases.
 
 ## 7. Rollback / teardown
@@ -137,7 +159,7 @@ Not verified: admin `/grafana/`, the node security group rules, the 8-pod order 
 - **Prefix delegation (caveat: unproven interaction with the KodeKloud playground, see the [lab log](03-lab-log.md)).** Normally each pod gets its own secondary IP from an ENI slot; a t3.medium has 3 ENIs x 6 IPs, giving 17 pods. With prefix delegation each slot holds a /28 (16 IPs), so ~110 pods fit. Analogy: instead of handing out single parking tickets, the car park hands out whole rows. Ordering matters: the kubelet's `maxPods` (nodes.tf) and the CNI mode must agree; if a node advertises 110 without prefix mode, pods schedule and then fail for lack of IPs. Hence the CNI patch runs first (Terraform dependency), and nodes must be replaced for the new `maxPods` to apply.
 - **Draining and PodDisruptionBudgets.** `kubectl drain` evicts pods through the eviction API, which respects PDBs: coredns allows only one replica to be down, so the second eviction is refused until the first replacement is Ready elsewhere. That pause is the safety net that kept DNS up during the node rollout. Never force past a PDB in production; wait, or fix capacity. Rolling nodes one at a time, with the cluster healthy between each, is the manual equivalent of a surge-free rolling update.
 - **Pod slots.** On EKS with the VPC CNI each pod needs an ENI IP; t3.medium allows 17 pods. Capacity planning must count pods, not just CPU/memory.
-- **NetworkPolicy** is default-deny ingress with an allow list per service. It is only enforced if the CNI enables it (**not enabled yet**: the policies exist but block nothing).
+- **NetworkPolicy** is default-deny ingress with an allow list per service. It is only enforced if the CNI enables it (`enable_network_policy`); until then the objects exist and block nothing. Enforcement identifies callers by their labels. Switching it on under running pods breaks open connections until clients restart.
 - **Gateway API and two entrances.** A Gateway is a front door (here one load balancer each); an HTTPRoute says which path goes to which Service. Two doors let one be public and the other restricted by source address. The allow-list limits who connects; it does not encrypt.
 - **Negative tests need a positive control.** "I cannot reach it" proves a lock only if the same machine can reach something it should.
 - **Audit logs against CloudTrail.** CloudTrail records AWS API calls; Kubernetes API calls (who listed which pods) appear only in the EKS audit log, without response bodies here.

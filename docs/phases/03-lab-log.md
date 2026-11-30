@@ -4,7 +4,7 @@ Session-by-session notes, decisions, known limitations and follow-ups. The phase
 
 ## RESUME HERE (read first)
 
-**Where things stand (2026-11-30, Lab 3):** steps 4a, 5, 6 and 8 passed. Open: NetworkPolicy enforcement, `down` of this lab (16:23), then PR #8. The notes below are a diary, newest near the top; older "next" lists are superseded.
+**Where things stand (2026-11-30, Lab 3):** steps 4a, 5, 6, 8 and the NetworkPolicy proof passed. Open: `down` of this lab (16:23), then PR #8. Next lab: check that enforcement set at node creation works (`up`, then `scripts/netpol-proof.sh`). The notes below are a diary, newest near the top; older "next" lists are superseded.
 
 **Production decision (recorded, NOT built):** the `personal` environment enables EKS audit logging with **30-day retention**. That needs the log group managed by Terraform (EKS-created groups never expire).
 
@@ -33,6 +33,18 @@ State: branch `feat/phase-3-application`, PR #8 DRAFT, not merged. Lab for kodek
   - Not separately checked: the node security group rules themselves.
 - Step 6 **PASSED** (owner): `test-env.sh up` -> 6 test apps Synced+Healthy, 6 pods 1/1 with 0 restarts, redis PVC 1Gi `Bound` on `gp2-csi`, 49 pods; `/test/`, `/`, `/dev/` 200; add to cart worked in the browser, placing an order failed as expected (no checkout, payment or email in the browse variant). `test-env.sh down` -> ApplicationSet and 6 apps deleted, PVC deleted, `shop-test` empty, 43 pods, `/test/` 503, `/` and `/dev/` 200, no test EBS volume left.
 - Step 8 **PASSED** (owner, while test was up): `shop-dev` 8 + `shop-prod` 9 + `shop-test` 6 = 23 containers, 0 not from `ghcr.io/pathfindersh` by digest.
+- Steps 4b and orders (owner): admin `/grafana/` 302 -> `/grafana/login` 200; an order worked on `/` and on `/dev/`. The header still says "local" (banner deferred to the CI phase).
+- **Finding: UI success hides a failed side effect.** The `dev` order page claims a confirmation email was sent, but `dev` has no `emailservice`. `checkoutservice` logged at 09:18:39Z, severity `warning`: `failed to send order confirmation ... rpc error: code = Unavailable desc = name resolver error: produced zero addresses`, and returned success (`src/checkoutservice/main.go`). The page text is unconditional (`src/frontend/templates/order.html`).
+- **Second finding in the same lines:** both the failure and the success log message include the customer's email address, so personal data goes into logs. Fix when `src/` gets its own image builds.
+- **NetworkPolicy enforcement PROVEN** (owner, manual lab patch, NOT in code). Snapshot and settings backups taken first.
+  - Before: an unlabelled probe pod in `shop-dev` reached `redis-cart` (`PONG`): the policies existed but blocked nothing.
+  - Enabled: `amazon-vpc-cni` ConfigMap `enable-network-policy-controller=true` (21 `PolicyEndpoint` objects: argocd 4, shop-dev 8, shop-prod 9), then the `aws-eks-nodeagent` flag `--enable-network-policy=true` (rolled 1 -> 2 -> 3, 0 restarts, every pod stayed ready).
+  - After, same pod: unlabelled -> timed out (exit 143); labelled `app.kubernetes.io/name=cartservice` -> `PONG`; label removed -> timed out. The name resolved each time. The labelled probe did not appear in the `cartservice` endpoints.
+  - Note: the label is all it took to get redis access (see follow-up (f)).
+  - **After enabling, connections opened before enforcement failed once** per client -> server pair: `frontend` -> `productcatalogservice` "reset by peer", `frontend` -> `shippingservice` "EOF", `checkoutservice` -> `productcatalogservice` "failed to get product". The policies were correct; the causes were the old gRPC connections.
+  - Fix: rolling restart of the Deployments one at a time (pod slots), `dev` then `prod`. The `prod` loop stopped after `frontend`; `paymentservice`, `productcatalogservice` and `shippingservice` were restarted by hand. Redis was not restarted. No Pending pods, Argo not-ok 0.
+  - After the restarts, add to cart + place order worked first time on `/dev/` ($27.48) and `/` ($36.47). Probe deleted.
+  - **Lessons:** (1) enable enforcement when nodes are created, or pair it with a rolling restart; (2) only the client workloads need restarting, they hold the connections (leaf services don't); (3) **reset/EOF = stale connection, timeout = policy block.**
 - The admin IP had changed since the previous lab (ISP rotation); `up` detected the new one and the owner confirmed it against the browser. No address is recorded here.
 
 ### Lab 2 results: disk rule ruled out (2026-11-26, account 598483939550; reported by the owner)
@@ -183,7 +195,11 @@ Next session, in order:
 ## Follow-ups
 - **(a) Phase 3.5 - domain, TLS, SSO.** Buy a domain, then: hostnames as Gateway/HTTPRoute values (already planned as values, no rewrite), TLS via cert-manager (Let's Encrypt) on both entrances, SSO for Argo CD and Grafana (GitHub first; Entra ID or Keycloak optional), secrets via SOPS (scaffold exists). Until then both entrances are plain HTTP: a KNOWN GAP, mitigated only by the admin load balancer's source-IP allow-list.
 - **(b) Personal-AWS production cluster - secrets.** Use AWS Secrets Manager with the External Secrets Operator, authenticated through IRSA or EKS Pod Identity. Never plain Kubernetes Secrets or values in Git. The chart already only *references* secrets (`secretRef`), so it needs no change.
-- **(c) Environment banner in the shop (proposed, not built).** The header says "local" everywhere. `ENV_PLATFORM` only accepts cloud names, so it cannot say PROD/DEV/TEST. Proposal: a small change in `src/frontend` (an `ENV_BANNER` env var that overrides the banner text and colour), set per environment in `values-<env>.yaml`, plus a workflow that builds and pushes our own frontend image (today we only mirror upstream images), then pin the new digest.
+- **(d) Phase 6 drill: alert on the silently failed email (idea, not built).** Detect it in two places, because each misses something:
+  - *Metric (PrometheusRule, works with what is installed):* in prod, alert when `emailservice` has no available replica **or the series is missing**: `absent(kube_deployment_status_replicas_available{namespace="shop-prod",deployment="emailservice"} > 0)` for 5m. Catches "not deployed / not ready", not a running service that returns errors.
+  - *Log-based (needs log collection, e.g. Loki, not installed):* alert on any `failed to send order confirmation` in `shop-prod`. Catches every failed send. Better still, have checkout count failures in a metric (needs a code change).
+  - *Drill:* scale prod `emailservice` to 0, place an order (it succeeds), and see whether anyone is told.
+- **(c) Environment banner in the shop (deferred to the CI phase, not built).** The header says "local" everywhere. `ENV_PLATFORM` only accepts cloud names, so it cannot say PROD/DEV/TEST. Proposal: a small change in `src/frontend` (an `ENV_BANNER` env var that overrides the banner text and colour), set per environment in `values-<env>.yaml`, plus a workflow that builds and pushes our own frontend image (today we only mirror upstream images), then pin the new digest.
 
 ## Commands from earlier labs (verified then)
 
@@ -218,3 +234,11 @@ Fresh-`up` path verified in session 3 (13m58s, `cni_prefix` before the ASG, 110 
 #  ==> down complete in 5m4s
 ```
 No timeout on the PVC and no manual scale needed: the earlier `pvc-protection` failure is fixed.
+- **(e) Enforcement in code (BUILT 2026-11-30, stub-tested, NOT yet run on a fresh cluster).** `enable_network_policy` in tfvars (`true` for kodekloud and personal), applied by `scripts/cni-prefix-delegation.sh` (name kept) through `terraform_data.cni_prefix` before the node group exists, and again by `up`. `scripts/netpol-proof.sh` repeats the three-state proof on a live cluster. Rejected: the EKS `vpc-cni` addon (cannot be deleted in the playground) and managing `aws-node` through Argo. Open risk: on kodekloud it has only been switched on by hand on an already inspected cluster.
+- **(f) Production hardening for NetworkPolicy (not built).**
+  - Default-deny **ingress and egress** per namespace, then explicit allows: DNS to kube-dns on 53 UDP/TCP, and for Argo CD its route to GitHub (plain NetworkPolicy has no hostname rules: use address ranges or an egress proxy).
+  - Cover what has no policy today: `monitoring`, `envoy-gateway-system`, the applicationset controller; a namespace default-deny for `shop-test` (its services do get the chart's policies when deployed).
+  - Narrow `frontend` and `argocd-server`, which accept any source, to the Envoy proxies.
+  - **Labels are the identity.** Anyone who can create or patch pods in a namespace can label one `cartservice` and reach redis. Limit those rights with RBAC; RBAC cannot restrict *which* labels are set, so add an admission policy for that.
+  - Consider the CNI's `strict` enforcing mode: in `standard` mode a new pod is open until its policies are applied.
+
