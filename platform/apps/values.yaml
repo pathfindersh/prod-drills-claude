@@ -28,7 +28,7 @@ gateway:
 
 # Online Boutique: one Argo Application per (environment, service) listed here.
 # Chart: charts/microservice, values: apps/online-boutique/<service>/values{,-<env>}.yaml.
-# These lists are the KodeKloud lab sizing (17 pods/node, see docs/phases/03-application.md);
+# These lists are the KodeKloud lab sizing (17 pods/node, see docs/phases/03-lab-log.md);
 # values-personal.yaml runs everything.
 onlineBoutique:
   name: online-boutique

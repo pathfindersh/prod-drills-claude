@@ -88,15 +88,16 @@ generated at bootstrap and printed once. Details: `docs/phases/02-gitops-monitor
 Source in `src/` (copied once, Apache-2.0, see `src/UPSTREAM.md`), images in `ghcr.io/pathfindersh/*`
 (mirrored by the `mirror-images` GitHub Action, run once: `gh workflow run mirror-images.yml --ref main`),
 deployed per environment by an Argo ApplicationSet using the shared chart `charts/microservice`.
-Dev: `kubectl -n shop-dev port-forward svc/frontend 8080:80`. Validate charts: `scripts/validate-charts.sh dev`
-(needs `kubeconform`). Details and resume notes: `docs/phases/03-application.md`.
+Entrances: see below. Validate charts: `scripts/validate-charts.sh dev`
+(needs `kubeconform`). Details: `docs/phases/03-application.md`; session notes: `docs/phases/03-lab-log.md`.
 
-## Entrances and environments (Phase 3b, not yet verified on a cluster)
+## Entrances and environments
 
 Public load balancer: shop at `/` (prod), `/dev/`, `/test/`. Admin load balancer: `/argocd/`, `/grafana/`, open only to
 your public IP (detected by `up`; override with `ADMIN_CIDR`, add team ranges in `gateway.admin.extraCidrs`).
 Plain HTTP until TLS. Test is ephemeral: `scripts/test-env.sh up|down`. Offline checks:
-`scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`.
+`scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`. NetworkPolicy objects exist but are not enforced yet.
+On kodekloud the playground can delete the cluster; see `scripts/checker-audit.sh` and the lab log.
 
 ## Storage
 
@@ -126,7 +127,7 @@ age keys. Recreate or restore them per environment.
 | Path | Purpose |
 |------|---------|
 | `CLAUDE.md` | working rules for this lab |
-| `docs/phases/` | one write-up per phase |
+| `docs/phases/` | one write-up per phase (plus the Phase 3 lab log) |
 | `docs/commands-cheatsheet.md` | every verified command, by tool |
 | `scripts/` | helper scripts (GitHub setup, hook test) |
 | `bootstrap.sh` | `check` / `up` / `down` / `status` for the lab |

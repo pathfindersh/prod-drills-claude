@@ -184,3 +184,11 @@ scripts/test-snapshot.sh                                # offline stub test
 ./bootstrap.sh status       # now also prints each node's CPU credit mode, balance and CPU%
 scripts/test-cpu-credits.sh # offline stub test
 ```
+
+## Phase 3 environments and checks (verified)
+```bash
+scripts/test-env.sh up|status|down                                   # ephemeral test environment (browse variant verified)
+kubectl get gateway -n envoy-gateway-system                          # public and admin addresses
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 http://<address>/   # 000 = timed out
+```
+Image ownership one-liner: `docs/phases/03-application.md`, section 4.
