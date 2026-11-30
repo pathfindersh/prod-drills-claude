@@ -721,6 +721,38 @@ cmd_down() {
 }
 
 # ---------- status ----------
+# CPU credits of the burstable (t*) nodes. The playground switches them to "standard", where a node
+# with no credits is held to its baseline (20% per vCPU on t3.medium). Report only. CloudWatch values
+# are 5-minute averages, so this shows recent throttling, not live. A failed call is never "fine".
+cpu_credits() {
+  local ids id mode bal cpu now
+  aws_check "node instances" ec2 describe-instances --region "$REGION" \
+    --filters "Name=tag:kubernetes.io/cluster/$CLUSTER_NAME,Values=owned" Name=instance-state-name,Values=running \
+    --query 'Reservations[].Instances[].InstanceId' --output text || return 0
+  ids="$CHECK_OUT"
+  [ -n "$ids" ] || { warn "no running node instances found"; return 0; }
+  now="$(date +%s)"
+  echo "Node CPU credits (latest 5-min average):"
+  for id in $ids; do
+    mode="?"; bal="?"; cpu="?"
+    if aws_check "credit mode of $id" ec2 describe-instance-credit-specifications --region "$REGION" \
+         --instance-ids "$id" --query 'InstanceCreditSpecifications[0].CpuCredits' --output text; then mode="$CHECK_OUT"; fi
+    if latest_metric CPUCreditBalance "$id" "$now"; then bal="$CHECK_OUT"; fi
+    if latest_metric CPUUtilization "$id" "$now"; then cpu="$CHECK_OUT%"; fi
+    echo "  $id  mode=$mode  credit-balance=$bal  cpu=$cpu"
+    if [ "$mode" = standard ] && [ "$bal" != "?" ] && awk -v b="$bal" 'BEGIN{exit !(b < 1)}'; then
+      warn "$id: standard mode with credit balance $bal - the node is throttled to its CPU baseline"
+    fi
+  done
+}
+latest_metric() { # <metric> <instance-id> <now-epoch>; CHECK_OUT = newest average, 1 decimal
+  aws_check "$1 of $2" cloudwatch get-metric-statistics --region "$REGION" --namespace AWS/EC2 --metric-name "$1" \
+    --dimensions "Name=InstanceId,Value=$2" --start-time "$(($3-1200))" --end-time "$3" --period 300 --statistics Average \
+    --query 'sort_by(Datapoints,&Timestamp)[-1].Average' --output text || return 1
+  if [[ ! "$CHECK_OUT" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]]; then warn "could not check $1 of $2: no data point yet"; return 1; fi
+  CHECK_OUT="$(awk -v v="$CHECK_OUT" 'BEGIN{printf "%.1f", v}')"
+}
+
 cmd_status() {
   if [ $# -gt 0 ]; then parse_env "$@"; fi
   resolve_region
@@ -734,6 +766,8 @@ cmd_status() {
   echo "Cluster $CLUSTER_NAME: $st"
   if kube_ctx_ok; then
     kubectl get nodes
+    echo
+    cpu_credits
     echo
     if kubectl get applications -n argocd >/dev/null 2>&1; then
       echo "Argo apps (name sync health):"
