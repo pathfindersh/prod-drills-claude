@@ -5,3 +5,13 @@
 kubernetes_version = "1.37"
 instance_type      = "t3.medium"
 node_count         = 3
+# Prefix delegation OFF here: the playground deleted a fresh cluster that had it on (cause unproven;
+# A/B test pending, see docs/phases/03-lab-log.md). Pods/node stays 17.
+enable_prefix_delegation = false
+# Playground rule: gp2 only, max 30GB per node. 20 leaves room for pod volumes.
+node_volume_type = "gp2"
+node_volume_size = 20
+# Evidence for why the playground checker deletes clusters (scripts/checker-audit.sh).
+cluster_log_types = ["audit"]
+# NetworkPolicy enforcement, set before nodes join (scripts/cni-prefix-delegation.sh).
+enable_network_policy = true

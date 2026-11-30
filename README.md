@@ -4,7 +4,7 @@ A portable production-practice lab for DevOps/platform engineering. The repo is
 the whole lab: on any machine, clone it and bring everything up with one
 command. Built phase by phase; each phase has a write-up in `docs/phases/`.
 
-Target environment: KodeKloud AWS playground (2h sessions, account wiped, max 3
+Target environment: KodeKloud AWS playground (3h sessions by default, account wiped, max 3
 EKS nodes, t3.medium or smaller, restricted IAM). Later: a personal AWS account.
 
 > The repo is **public**. Never commit tokens, keys, passwords or kubeconfigs.
@@ -60,6 +60,8 @@ pre-commit install                 # enable the secret-scanning hook (once per c
 ./bootstrap.sh check               # tools + minimum versions
 ./bootstrap.sh up --env kodekloud  # EKS + Argo CD; Argo then syncs platform/ from Git (App of Apps)
 ./bootstrap.sh status              # cluster + nodes + Argo app summary + session timer
+#   LAB_SESSION_MINUTES=<minutes left>  session length (default 180 kodekloud, 0 = none for personal);
+#   reminder 15 min before the end, and `up` refuses to start new work after it
 ./bootstrap.sh down --env kodekloud  # deletes LBs/PVCs, then terraform destroy
 ```
 
@@ -80,6 +82,22 @@ merging: `GITOPS_REVISION=<branch> ./bootstrap.sh up --env kodekloud`. Argo UI:
 `kubectl port-forward svc/argocd-server -n argocd 8080:80`; Grafana:
 `kubectl port-forward svc/kube-prometheus-stack-grafana -n monitoring 3000:80`. Passwords are
 generated at bootstrap and printed once. Details: `docs/phases/02-gitops-monitoring.md`.
+
+## Online Boutique (Phase 3)
+
+Source in `src/` (copied once, Apache-2.0, see `src/UPSTREAM.md`), images in `ghcr.io/pathfindersh/*`
+(mirrored by the `mirror-images` GitHub Action, run once: `gh workflow run mirror-images.yml --ref main`),
+deployed per environment by an Argo ApplicationSet using the shared chart `charts/microservice`.
+Entrances: see below. Validate charts: `scripts/validate-charts.sh dev`
+(needs `kubeconform`). Details: `docs/phases/03-application.md`; session notes: `docs/phases/03-lab-log.md`.
+
+## Entrances and environments
+
+Public load balancer: shop at `/` (prod), `/dev/`, `/test/`. Admin load balancer: `/argocd/`, `/grafana/`, open only to
+your public IP (detected by `up`; override with `ADMIN_CIDR`, add team ranges in `gateway.admin.extraCidrs`).
+Plain HTTP until TLS. Test is ephemeral: `scripts/test-env.sh up|down`. Offline checks:
+`scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`. NetworkPolicies are enforced (`enable_network_policy`); check with `scripts/netpol-proof.sh`.
+On kodekloud the playground can delete the cluster; see `scripts/checker-audit.sh` and the lab log.
 
 ## Storage
 
@@ -109,7 +127,7 @@ age keys. Recreate or restore them per environment.
 | Path | Purpose |
 |------|---------|
 | `CLAUDE.md` | working rules for this lab |
-| `docs/phases/` | one write-up per phase |
+| `docs/phases/` | one write-up per phase (plus the Phase 3 lab log) |
 | `docs/commands-cheatsheet.md` | every verified command, by tool |
 | `scripts/` | helper scripts (GitHub setup, hook test) |
 | `bootstrap.sh` | `check` / `up` / `down` / `status` for the lab |

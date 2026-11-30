@@ -46,7 +46,21 @@ gh api repos/pathfindersh/prod-drills-claude/branches/main/protection \
 ./bootstrap.sh down --env kodekloud       # delete LB Services + PVCs, wait, terraform destroy, clean kubeconfig
 ```
 
-`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. `status` is not yet verified.
+`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. Latest `down` (2026-11-30, with Gateways and PVCs): 5m51s, exit 3 naming only the audit log group, which is expected on kodekloud. `status` is verified (2026-11-30, with the CPU credit section).
+
+Exit codes of `bootstrap.sh` (check with `echo $?`):
+
+| code | meaning |
+|---|---|
+| 0 | success (`down`: everything checked and nothing left behind) |
+| 1 | stopped with a `STOP:` message, or a command failed (other non-zero codes can come straight from a failed tool) |
+| 2 | usage error (unknown subcommand) |
+| 3 | `down` finished, but the leftover check is NOT clean: something remains, or a check could not run. Read the warnings |
+
+```bash
+scripts/test-down.sh && scripts/test-leftover-check.sh   # offline stub tests for down (no AWS)
+scripts/test-session.sh && scripts/test-checker-audit.sh # offline stub tests (session length, audit query)
+```
 
 ## aws
 
@@ -112,7 +126,7 @@ GITOPS_REVISION=<branch> ./bootstrap.sh up --env kodekloud            # Argo fol
 ## storage / load balancers (verified in Phase 2)
 
 ```bash
-kubectl get sc                                             # gp3 (default)
+kubectl get sc                                             # default: gp2-csi (kodekloud), gp3 (personal) - gp2-csi not yet run on a cluster
 kubectl get pv -o jsonpath='{.items[0].spec.csi.volumeHandle}'   # EBS volume id
 aws ec2 describe-volumes --volume-ids <vol> --query 'Volumes[0].State' --output text   # InvalidVolume.NotFound after delete
 aws elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text   # classic ELBs (in-tree provider)
@@ -128,4 +142,64 @@ curl -s localhost:9090/api/v1/alerts | jq '.data.alerts[] | {alertname: .labels.
 kubectl port-forward svc/kube-prometheus-stack-grafana -n monitoring 3000:80
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d   # Grafana admin password
 kubectl get pod <pod> -o jsonpath='{.status.containerStatuses[0].lastState.terminated}'          # OOMKilled? exitCode 137
+```
+
+## Phase 3 - application (verified 3a)
+```bash
+# helm / kubeconform
+scripts/validate-charts.sh dev                                  # lint + template + kubeconform, every service
+helm template frontend charts/microservice -f apps/online-boutique/frontend/values.yaml -f apps/online-boutique/frontend/values-dev.yaml
+
+# GitHub Actions / GHCR
+gh workflow run mirror-images.yml --ref main
+gh run watch $(gh run list --workflow mirror-images.yml -L1 --json databaseId -q '.[0].databaseId')
+skopeo inspect --raw docker://ghcr.io/pathfindersh/frontend:v0.10.7 | sha256sum   # anonymous digest check
+
+# Argo / cluster
+GITOPS_REVISION=feat/phase-3-application ./bootstrap.sh up --env kodekloud   # deploy a branch (re-point; omit var for main)
+kubectl get applicationset -n argocd; kubectl get applications -n argocd
+kubectl get pods,pvc -n shop-dev
+kubectl -n shop-dev port-forward svc/frontend 8080:80
+```
+
+## Offline guards
+```bash
+scripts/check-no-ip.sh      # public repo: no real public IP or non-example /32 (needs network to detect your IP)
+scripts/check-env-disk.sh   # kodekloud: gp2 only, node root volume <= 20GiB
+scripts/test-no-ip.sh       # stub test of the IP guard
+```
+Both checks also run at the start of `scripts/validate-platform.sh`; the IP check also in `validate-charts.sh`.
+
+## Playground checker evidence (kodekloud has EKS audit logging on)
+```bash
+scripts/checker-audit.sh   # checker's Kubernetes API calls -> ~/checker-audit.tsv (exit 3: none, prints usernames). Run on real logs (16 events)
+```
+Because the log group `/aws/eks/demo-eks/cluster` is kept on purpose, `down` on kodekloud is expected to end with exit 3 and name it.
+```bash
+CHECKER_SNAPSHOTS=0 ./bootstrap.sh up --env kodekloud   # switch the pod snapshots off (default on for kodekloud)
+cat ~/checker-snapshots/<account>/snapshot.log          # what the background snapshots did
+scripts/test-snapshot.sh                                # offline stub test
+```
+```bash
+./bootstrap.sh status       # now also prints each node's CPU credit mode, balance and CPU%
+scripts/test-cpu-credits.sh # offline stub test
+```
+
+## Phase 3 environments and checks (verified)
+```bash
+kubectl get endpointslices -n <ns> -l kubernetes.io/service-name=<svc> -o jsonpath='{.items[*].endpoints[*].addresses[*]}'   # pod IPs behind a Service (Endpoints API is deprecated)
+kubectl get policyendpoints -A                                        # what the VPC CNI will enforce
+scripts/test-env.sh up|status|down                                   # ephemeral test environment (browse variant verified)
+kubectl get gateway -n envoy-gateway-system                          # public and admin addresses
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 http://<address>/   # 000 = timed out
+```
+Image ownership one-liner: `docs/phases/03-application.md`, section 4.
+NetworkPolicy (VPC CNI):
+```bash
+kubectl -n kube-system get ds aws-node -o jsonpath='{.spec.template.spec.containers[1].args[1]}'          # --enable-network-policy=true
+kubectl -n kube-system get configmap amazon-vpc-cni -o jsonpath='{.data.enable-network-policy-controller}'  # true
+```
+Reading failures: reset/EOF = stale connection (restart the client); timeout = blocked by policy.
+```bash
+scripts/netpol-proof.sh   # live three-state proof: blocked, allowed when labelled cartservice, blocked (needs shop-dev)
 ```

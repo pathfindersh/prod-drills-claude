@@ -5,6 +5,10 @@ resource "aws_eks_cluster" "this" {
 
   # EKS defaults new clusters to EXTENDED support, which bills extra once standard
   # support ends. STANDARD makes AWS auto-upgrade instead.
+  # Audit logs show what the playground checker does through the Kubernetes API (CloudTrail does not).
+  # The log group is left to EKS on purpose, see var.cluster_log_types.
+  enabled_cluster_log_types = var.cluster_log_types
+
   upgrade_policy {
     support_type = "STANDARD"
   }
