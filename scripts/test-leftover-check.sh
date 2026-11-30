@@ -6,7 +6,7 @@ source "$ROOT_DIR/bootstrap.sh" >/dev/null 2>&1 || true
 set +e
 REGION=us-east-1; CLUSTER_NAME=demo-eks
 LOG="$(mktemp)"; trap 'rm -f "$LOG"' EXIT
-FAIL_ON=""; FOUND=0; rc=0
+FAIL_ON=""; FOUND=0; ONLY=""; rc=0
 
 aws() {
   local key
@@ -16,6 +16,8 @@ aws() {
     "ec2 describe-volumes"*) key=volumes ;;
     "elbv2 describe-load-balancers"*) key=elbv2 ;;
     "elb describe-load-balancers"*) key=elb ;;
+    "elbv2 describe-target-groups"*) key=tg ;;
+    "logs describe-log-groups"*) key=loggroup ;;
     "ec2 describe-security-groups"*tag-key*) key=sg-tag ;;
     "ec2 describe-security-groups"*group-name*) key=sg-name ;;
     "ec2 delete-"*) echo "DELETE $*" >> "$LOG"; return 0 ;;
@@ -24,10 +26,12 @@ aws() {
   if [ "$FAIL_ON" = "$key" ] || [ "$FAIL_ON" = all ]; then
     echo "An error occurred (AccessDenied) when calling $key" >&2; return 254
   fi
-  if [ "$FOUND" = 1 ]; then
+  if [ "$FOUND" = 1 ] || [ "$ONLY" = "$key" ]; then
     case "$key" in
       sg-tag|sg-name) printf 'sg-aaa\tk8s-elb-aaa\n' ;;
       elb) echo classic-lb-1 ;;
+      tg) echo k8s-tg-1 ;;
+      loggroup) echo /aws/eks/demo-eks/cluster ;;
     esac
   fi
 }
@@ -42,7 +46,7 @@ expect() { # <name> <output> <must contain> [must NOT contain]
 out="$(run leftover_check)"
 expect "all checks run, nothing found -> clean" "$out" "leftover check clean" "WARN"
 
-for k in clusters instances volumes elbv2 elb sg-tag sg-name all; do
+for k in clusters instances volumes elbv2 elb tg loggroup sg-tag sg-name all; do
   FAIL_ON=$k; out="$(run leftover_check)"
   expect "failed call ($k) -> warned" "$out" "WARN: could not check " "leftover check clean"
   expect "failed call ($k) -> error text shown, not clean" "$out" "AccessDenied" "leftover check clean"
@@ -57,6 +61,14 @@ FOUND=0
 
 # return codes
 leftover_check >/dev/null 2>&1; [ $? = 0 ] && echo "ok   returns 0 when clean" || { echo "FAIL rc clean"; rc=1; }
+# target groups and the log group, each as the ONLY leftover
+for k in tg:k8s-tg-1 loggroup:/aws/eks/demo-eks/cluster; do
+  ONLY=${k%%:*}; out="$(run leftover_check)"; leftover_check >/dev/null 2>&1; code=$?
+  expect "only ${ONLY} left -> named, not clean" "$out" "${k#*:}" "leftover check clean"
+  [ "$code" = 1 ] && echo "ok   only ${ONLY} left -> returns 1" || { echo "FAIL rc only $ONLY"; rc=1; }
+  FAIL_ON=$ONLY; ONLY=""; leftover_check >/dev/null 2>&1; [ $? = 1 ] && echo "ok   ${FAIL_ON} call fails -> returns 1" || { echo "FAIL rc failed $FAIL_ON"; rc=1; }; FAIL_ON=""
+done
+
 FOUND=1; leftover_check >/dev/null 2>&1; [ $? = 1 ] && echo "ok   returns 1 on findings" || { echo "FAIL rc findings"; rc=1; }; FOUND=0
 FAIL_ON=elbv2; leftover_check >/dev/null 2>&1; [ $? = 1 ] && echo "ok   returns 1 when a check fails" || { echo "FAIL rc failed call"; rc=1; }; FAIL_ON=""
 

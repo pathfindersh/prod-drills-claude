@@ -469,6 +469,12 @@ leftover_check() {
     elbv2 describe-load-balancers --region "$REGION" --query 'LoadBalancers[].LoadBalancerName' --output text
   leftover_probe "Classic load balancers" "classic load balancers" \
     elb describe-load-balancers --region "$REGION" --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+  leftover_probe "target groups" "target groups (report only)" \
+    elbv2 describe-target-groups --region "$REGION" --query 'TargetGroups[].TargetGroupName' --output text
+  # Written by EKS control-plane logging and not managed by Terraform, so it outlives the cluster.
+  local lg="/aws/eks/$CLUSTER_NAME/cluster"
+  leftover_probe "CloudWatch log group $lg" "log group kept (holds audit logs; run scripts/checker-audit.sh first if you need them)" \
+    logs describe-log-groups --region "$REGION" --log-group-name-prefix "$lg" --query "logGroups[?logGroupName=='$lg'].logGroupName" --output text
   # Security groups the in-tree cloud provider creates for load balancers.
   if aws_check "security groups tagged for $CLUSTER_NAME" ec2 describe-security-groups --region "$REGION" \
        --filters "Name=tag-key,Values=kubernetes.io/cluster/$CLUSTER_NAME" --query 'SecurityGroups[].[GroupId,GroupName]' --output text
@@ -482,7 +488,7 @@ leftover_check() {
     echo "$sgs" >&2; bad=1
   fi
   if [ "$bad" = 0 ]; then
-    info "leftover check clean (no cluster, instances, unattached volumes, load balancers, security groups)"
+    info "leftover check clean (no cluster, instances, unattached volumes, load balancers, target groups, security groups, log group)"
   else
     warn "leftover check NOT clean (see warnings above)"
   fi
