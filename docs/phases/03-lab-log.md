@@ -88,7 +88,7 @@ State: branch `feat/phase-3-application`, PR #8 DRAFT, not merged. Lab for kodek
 
 **(Written before the gp2 test; result above.)** The gp2 change: kodekloud has a gp2 20GiB node root volume and default StorageClass `gp2-csi`; personal stays gp3 30GiB. The unverified items from session 6 (below) are all still open.
 
-PR #8 will be **squash-merged** (an earlier commit on the branch contains an IP address that must not reach `main`'s history).
+PR #8 will be **squash-merged**.
 
 CloudTrail timeline (IST, checker session `ConfigRuleCheckerSession879972`):
 
