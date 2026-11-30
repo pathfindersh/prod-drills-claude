@@ -9,8 +9,9 @@ with a human, runs Terraform to build an EKS cluster (control plane, IAM roles,
 an order that leaves no orphaned AWS resources, tolerating the playground's
 "can create, cannot delete" resources. The Terraform is adapted from KodeKloud's
 playground-compatible code, because the playground's restricted IAM only accepts
-specific role names and denies managed node groups. Sessions last 2 hours, so
-`up` has a 30-minute budget and the tooling warns at 1h45m.
+specific role names and denies managed node groups. Sessions are time-limited
+(setting `LAB_SESSION_MINUTES`, default 180 for kodekloud), so `up` has a 30-minute
+budget and the tooling warns 15 minutes before the end.
 
 ## 2. Architecture
 
@@ -35,7 +36,7 @@ specific role names and denies managed node groups. Sessions last 2 hours, so
 
 | File / resource | Purpose |
 |---|---|
-| `bootstrap.sh` | `check` (tools + min versions + install hints), `up --env`, `down --env`, `status`; per-step timings; 1h45m session guard |
+| `bootstrap.sh` | `check` (tools + min versions + install hints), `up --env`, `down --env`, `status`; per-step timings; session guard (`LAB_SESSION_MINUTES`) |
 | `infra/terraform/versions.tf` | provider pins (aws ~> 6, kubernetes ~> 2.38), kubernetes provider wired to the new cluster; credit to KodeKloud |
 | `infra/terraform/variables.tf` | `region` (no default), pinned `kubernetes_version`, playground-fixed names, node count 2–3 |
 | `infra/terraform/data.tf` | default VPC, subnets in AZs a/b/c, AL2023 EKS AMI id from SSM |
@@ -227,7 +228,7 @@ Roughly 4 minutes from start to the error (derived from the lines above, not mea
 
 **Not yet verified (honest status):**
 
-- The 1h45m session reminder: `up` armed it, but no session has run that long, so it
+- The session reminder: `up` armed it, but no session has run that long, so it
   has never fired. `./bootstrap.sh status` has not been run.
 - The failure paths of the new `down` in AWS: the undeletable-list fallback and the
   "keep kubeconfig if the cluster still exists" branch were only unit-tested with fake
@@ -265,7 +266,7 @@ Recorded output of `./bootstrap.sh status` on a freshly applied cluster (Phase 1
 
 ```text
 Account: 905418162863  Region: us-east-1
-Session: 12 min elapsed of 120 (warn at 105)
+Session: 12 min elapsed of 180 (warn at 165)
 Cluster demo-eks: ACTIVE        1.37
 NAME                            STATUS   ROLES    AGE    VERSION
 ip-172-31-1-21.ec2.internal     Ready    <none>   103s   v1.37.1-eks-9adbfea

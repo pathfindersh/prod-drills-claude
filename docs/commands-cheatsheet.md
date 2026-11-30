@@ -59,6 +59,7 @@ Exit codes of `bootstrap.sh` (check with `echo $?`):
 
 ```bash
 scripts/test-down.sh && scripts/test-leftover-check.sh   # offline stub tests for down (no AWS)
+scripts/test-session.sh && scripts/test-checker-audit.sh # offline stub tests (session length, audit query)
 ```
 
 ## aws
@@ -168,3 +169,9 @@ scripts/check-env-disk.sh   # kodekloud: gp2 only, node root volume <= 20GiB
 scripts/test-no-ip.sh       # stub test of the IP guard
 ```
 Both checks also run at the start of `scripts/validate-platform.sh`; the IP check also in `validate-charts.sh`.
+
+## Playground checker evidence (kodekloud has EKS audit logging on)
+```bash
+scripts/checker-audit.sh   # checker's Kubernetes API calls -> ~/checker-audit.tsv (exit 3: none, prints usernames). Not yet run on real logs
+```
+Because the log group `/aws/eks/demo-eks/cluster` is kept on purpose, `down` on kodekloud is expected to end with exit 3 and name it.

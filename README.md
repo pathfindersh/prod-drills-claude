@@ -4,7 +4,7 @@ A portable production-practice lab for DevOps/platform engineering. The repo is
 the whole lab: on any machine, clone it and bring everything up with one
 command. Built phase by phase; each phase has a write-up in `docs/phases/`.
 
-Target environment: KodeKloud AWS playground (2h sessions, account wiped, max 3
+Target environment: KodeKloud AWS playground (3h sessions by default, account wiped, max 3
 EKS nodes, t3.medium or smaller, restricted IAM). Later: a personal AWS account.
 
 > The repo is **public**. Never commit tokens, keys, passwords or kubeconfigs.
@@ -60,6 +60,8 @@ pre-commit install                 # enable the secret-scanning hook (once per c
 ./bootstrap.sh check               # tools + minimum versions
 ./bootstrap.sh up --env kodekloud  # EKS + Argo CD; Argo then syncs platform/ from Git (App of Apps)
 ./bootstrap.sh status              # cluster + nodes + Argo app summary + session timer
+#   LAB_SESSION_MINUTES=<minutes left>  session length (default 180 kodekloud, 0 = none for personal);
+#   reminder 15 min before the end, and `up` refuses to start new work after it
 ./bootstrap.sh down --env kodekloud  # deletes LBs/PVCs, then terraform destroy
 ```
 
