@@ -328,6 +328,30 @@ argo_howto() {
   fi
 }
 
+# ---------- pod snapshots (evidence for playground deletions) ----------
+# CHECKER_SNAPSHOTS: 1 = on (default for kodekloud), 0 = off (default for personal).
+start_snapshots() {
+  local def=1 on pid_file="$RUN_DIR/snapshot.pid" dir="${SNAPSHOT_DIR:-$HOME/checker-snapshots}"
+  [ "$ENV_NAME" = personal ] && def=0
+  on="${CHECKER_SNAPSHOTS:-$def}"
+  [ "$on" = 1 ] || return 0
+  if snapshot_running; then info "pod snapshots already running"; return 0; fi
+  local ctx; ctx="$(kubectl config current-context 2>/dev/null || true)"
+  mkdir -p "$RUN_DIR" "$dir/$ACCOUNT" && chmod 700 "$dir" "$dir/$ACCOUNT" || { warn "cannot create $dir: no pod snapshots"; return 0; }
+  SNAPSHOT_DIR="$dir" nohup "$ROOT/scripts/snapshot-pods.sh" "$ctx" "$ACCOUNT" >>"$dir/$ACCOUNT/snapshot.log" 2>&1 </dev/null &
+  echo $! >"$pid_file"
+  info "pod snapshots every 2 min for 20 min -> $dir/$ACCOUNT/ (log: snapshot.log)"
+}
+snapshot_running() { # the recorded pid is alive AND is still our script (pids get reused)
+  local pid; pid="$(cat "$RUN_DIR/snapshot.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] && ps -p "$pid" -o args= 2>/dev/null | grep -q snapshot-pods.sh
+}
+stop_snapshots() {
+  if snapshot_running; then kill "$(cat "$RUN_DIR/snapshot.pid")" 2>/dev/null && info "stopped pod snapshots"; fi
+  rm -f "$RUN_DIR/snapshot.pid"
+  return 0
+}
+
 # ---------- up ----------
 cmd_up() {
   parse_env "$@"; resolve_region
@@ -376,6 +400,7 @@ cmd_up() {
   step_done "nodes"
 
   argo_install
+  start_snapshots
   argo_wait
   argo_howto
 
@@ -574,6 +599,7 @@ cmd_down() {
   trap cleanup_kubeconfig EXIT
   SECONDS=0
   session_config; session_guard
+  stop_snapshots
 
   local cs gone=0; cs="$(cluster_state)"
   case "$cs" in
