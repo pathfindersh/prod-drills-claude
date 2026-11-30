@@ -110,9 +110,18 @@ kubectl -n shop-dev exec probe -- sh -c 'getent hosts redis-cart; timeout 5 redi
 kubectl -n shop-dev label pod probe app.kubernetes.io/name=cartservice          # same command now: PONG, exit=0
 kubectl -n shop-dev label pod probe app.kubernetes.io/name-                     # same command now: exit=143
 # then restart the client Deployments one at a time (kubectl -n <ns> rollout restart deployment/<name>)
+
+# The same three-state proof as one script (run after the manual steps above)
+scripts/netpol-proof.sh       # -> ok A (blocked), ok B (reaches redis), ok C (blocked), exit 0
 ```
 
-Not verified: the node security group rules, the 8-pod order variant, enforcement set at node creation by the code (`up` on a fresh cluster) and `scripts/netpol-proof.sh`.
+Teardown, end of Lab 3:
+```bash
+./bootstrap.sh down --env kodekloud; echo "exit=$?"
+#   -> Gateways deleted (12s), load balancer wait 5s, 2 PVCs deleted, 23/23 destroyed, no orphan volumes,
+#      leftover check names ONLY the log group /aws/eks/demo-eks/cluster (kept on purpose); 5m51s, exit=3
+```
+Not verified: the node security group rules, the 8-pod order variant, enforcement set at node creation by the code (`up` on a fresh cluster).
 
 ## 5. Problems hit and fixes
 | error message | root cause | command that failed | command that worked | lesson |
@@ -140,7 +149,7 @@ Not verified: the node security group rules, the 8-pod order variant, enforcemen
 - Offline: `scripts/validate-platform.sh`, `scripts/validate-charts.sh dev test prod`, `for t in scripts/test-*.sh; do "$t" || echo "FAILED $t"; done`.
 - Public entrance: the loop in section 4. Admin: 200 from the listed address **and** a timeout from CloudShell while CloudShell still gets 200 from the public one.
 - Ownership: the command in section 4 ends with `not-ours 0` and a total above 0.
-- NetworkPolicy: `scripts/netpol-proof.sh` (stub-tested, not yet run on a cluster) should end with three `ok` lines: blocked, allowed when labelled, blocked.
+- NetworkPolicy: `scripts/netpol-proof.sh` ends with three `ok` lines: blocked, allowed when labelled, blocked.
 - Argo runs `helm template`: `helm list -A` shows no shop releases.
 
 ## 7. Rollback / teardown

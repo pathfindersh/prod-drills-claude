@@ -46,7 +46,7 @@ gh api repos/pathfindersh/prod-drills-claude/branches/main/protection \
 ./bootstrap.sh down --env kodekloud       # delete LB Services + PVCs, wait, terraform destroy, clean kubeconfig
 ```
 
-`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. `status` is verified (2026-11-30, with the CPU credit section).
+`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. Latest `down` (2026-11-30, with Gateways and PVCs): 5m51s, exit 3 naming only the audit log group, which is expected on kodekloud. `status` is verified (2026-11-30, with the CPU credit section).
 
 Exit codes of `bootstrap.sh` (check with `echo $?`):
 
@@ -200,3 +200,6 @@ kubectl -n kube-system get ds aws-node -o jsonpath='{.spec.template.spec.contain
 kubectl -n kube-system get configmap amazon-vpc-cni -o jsonpath='{.data.enable-network-policy-controller}'  # true
 ```
 Reading failures: reset/EOF = stale connection (restart the client); timeout = blocked by policy.
+```bash
+scripts/netpol-proof.sh   # live three-state proof: blocked, allowed when labelled cartservice, blocked (needs shop-dev)
+```

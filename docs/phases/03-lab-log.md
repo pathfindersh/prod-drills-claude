@@ -4,7 +4,15 @@ Session-by-session notes, decisions, known limitations and follow-ups. The phase
 
 ## RESUME HERE (read first)
 
-**Where things stand (2026-11-30, Lab 3):** steps 4a, 5, 6, 8 and the NetworkPolicy proof passed. Open: `down` of this lab (16:23), then PR #8. Next lab: check that enforcement set at node creation works (`up`, then `scripts/netpol-proof.sh`). The notes below are a diary, newest near the top; older "next" lists are superseded.
+**Where things stand (2026-11-30):** Lab 3 is finished and torn down. Steps 4a, 5, 6, 8, 9 (`down`) and the NetworkPolicy proof passed. Next: PR #8 squash-merged, then the list below.
+
+**Next session:**
+1. `up` **without** `GITOPS_REVISION` (Argo follows `main`); check NetworkPolicy is enforced from node creation; run `scripts/netpol-proof.sh`.
+2. "Expected leftovers" per environment, so the kept log group alone does not make `down` exit 3.
+3. Check whether the audit log records pod **create request bodies** (that would be a complete record of short-lived hook pods; the alternative is faster snapshots).
+4. If the checker deletes the cluster again: move to the personal AWS account (budgets, S3 state, tags, auto-down) **before Phase 4**.
+
+Also never run in a lab yet: the background pod snapshots.
 
 **Production decision (recorded, NOT built):** the `personal` environment enables EKS audit logging with **30-day retention**. That needs the log group managed by Terraform (EKS-created groups never expire).
 
@@ -22,7 +30,13 @@ State: branch `feat/phase-3-application`, PR #8 DRAFT, not merged. Lab for kodek
 | 14:03:05 - 14:03:06 | `ConfigRuleCheckerSession290065` | namespaces (x3), pods in `argocd`, `default`, `envoy-gateway-system`, `monitoring`, `shop-dev`, `shop-prod`, `shop-test` |
 
 - It never listed pods in `kube-system` (nor `kube-public`, `kube-node-lease`). At 14:00 the other namespaces did not exist yet (the first of them appeared at 14:01:15).
-- Then it left the cluster alone (as of 14:20; update at `down`).
+- Then it left the cluster alone (final check below).
+- **Final audit (before `down`): still 16 events, only 14:00 and 14:03 IST.** No Kubernetes API call by the checker after `test-env` (14:35), the NetworkPolicy change to `kube-system` (about 15:01) or the restarts. In CloudTrail the checker kept calling `ModifyInstanceAttribute` (84 calls from 14:04 to 16:04) and made no EKS call.
+- **Conclusion:** the checker decides within about 4 minutes of the Argo install, then leaves the cluster's API alone. So whatever triggered Lab 2's deletions (4-5 minutes after the Argo install) must have existed during early sync.
+  - Limits: one spared run observed from inside; that Lab 2 followed the same timing of inspection is inferred, not seen.
+  - **Gap in the evidence plan:** the snapshot window covers that period, but snapshots every 2 minutes can miss short-lived pods, and the first one is taken only after the Argo install returns. Hook jobs do come and go here (`argocd-redis-secret-init`, deleted at 14:00:13 and again later; `envoy-gateway-gateway-helm-certgen`, deleted 14:05:30). Possible improvement (not built): start before the Argo install, every 20-30 s for the first 5 minutes.
+- `scripts/netpol-proof.sh` **run live** (owner): A blocked, B (labelled) reaches redis, C blocked, exit 0.
+- **`down` (owner, ~16:15): clean teardown, exit 3, 5m51s.** Gateways deleted in 12s (first capture of that step), load balancer wait 5s, 2 PVCs deleted, 23/23 destroyed, no orphan volumes. The leftover check named only the log group; no load balancers, target groups or security groups.
 - **Reading (inference):** the checker judges pod specs outside the system namespaces. The audit log has no response bodies, so we cannot see what it read, and a spared run does not show what a deleted one differs in.
 - Step 4a **PASSED** (owner, public entrance): `/` 200, `/dev` 302 -> `/dev/`, `/dev/` 200, `/test` 302 -> `/test/`, `/test/` 503, `/argocd/` 404, `/grafana/` 404. The admin UIs are not reachable through the public entrance.
 - **Lab limitation: the checker switches the nodes' CPU credits to `standard`.** `ConfigRuleCheckerSession625119` ran `ModifyInstanceCreditSpecification` on all 3 nodes at 14:00:30 (CloudTrail; all three show `standard` now). t3 defaults to `unlimited` and starts with no credits, so a node is then held to its baseline (20% per vCPU for t3.medium) when its balance is 0. Measured: one node sat at ~19-20% CPU with `CPUCreditBalance` 0.0 for about 10 minutes after `up` started its work; the other two stayed below baseline. It likely explains the slower Argo sync (754s against 571s earlier), **not proven**. Not what deletes clusters (this one was spared).
@@ -235,7 +249,7 @@ Fresh-`up` path verified in session 3 (13m58s, `cni_prefix` before the ASG, 110 
 #  ==> down complete in 5m4s
 ```
 No timeout on the PVC and no manual scale needed: the earlier `pvc-protection` failure is fixed.
-- **(e) Enforcement in code (BUILT 2026-11-30, stub-tested, NOT yet run on a fresh cluster).** `enable_network_policy` in tfvars (`true` for kodekloud and personal), applied by `scripts/cni-prefix-delegation.sh` (name kept) through `terraform_data.cni_prefix` before the node group exists, and again by `up`. `scripts/netpol-proof.sh` repeats the three-state proof on a live cluster. Rejected: the EKS `vpc-cni` addon (cannot be deleted in the playground) and managing `aws-node` through Argo. Open risk: on kodekloud it has only been switched on by hand on an already inspected cluster.
+- **(e) Enforcement in code (BUILT 2026-11-30, stub-tested, NOT yet run on a fresh cluster).** `enable_network_policy` in tfvars (`true` for kodekloud and personal), applied by `scripts/cni-prefix-delegation.sh` (name kept) through `terraform_data.cni_prefix` before the node group exists, and again by `up`. `scripts/netpol-proof.sh` repeats the three-state proof on a live cluster (run live once, passed). Rejected: the EKS `vpc-cni` addon (cannot be deleted in the playground) and managing `aws-node` through Argo. Open risk: on kodekloud it has only been switched on by hand on an already inspected cluster.
 - **(f) Production hardening for NetworkPolicy (not built).**
   - Default-deny **ingress and egress** per namespace, then explicit allows: DNS to kube-dns on 53 UDP/TCP, and for Argo CD its route to GitHub (plain NetworkPolicy has no hostname rules: use address ranges or an egress proxy).
   - Cover what has no policy today: `monitoring`, `envoy-gateway-system`, the applicationset controller; a namespace default-deny for `shop-test` (its services do get the chart's policies when deployed).
