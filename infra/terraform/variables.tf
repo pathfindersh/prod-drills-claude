@@ -45,6 +45,21 @@ variable "node_count" {
   }
 }
 
+variable "cluster_log_types" {
+  type        = list(string)
+  description = <<-EOT
+    EKS control-plane log types sent to CloudWatch log group /aws/eks/<cluster>/cluster. Set at cluster
+    creation so logging is on from the start. The log group is deliberately NOT managed by Terraform:
+    `down` must not delete the logs. kodekloud: ["audit"].
+  EOT
+  default     = []
+
+  validation {
+    condition     = alltrue([for t in var.cluster_log_types : contains(["api", "audit", "authenticator", "controllerManager", "scheduler"], t)])
+    error_message = "Allowed: api, audit, authenticator, controllerManager, scheduler."
+  }
+}
+
 variable "node_volume_type" {
   type        = string
   description = "Node root EBS volume type. kodekloud: gp2 (the playground's documented rule). Keep scripts/check-env-disk.sh in step."

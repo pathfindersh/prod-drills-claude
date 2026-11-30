@@ -11,3 +11,5 @@ enable_prefix_delegation = false
 # Playground rule: gp2 only, max 30GB per node. 20 leaves room for pod volumes.
 node_volume_type = "gp2"
 node_volume_size = 20
+# Evidence for why the playground checker deletes clusters (scripts/checker-audit.sh).
+cluster_log_types = ["audit"]
