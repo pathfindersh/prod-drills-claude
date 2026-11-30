@@ -44,6 +44,7 @@ State: branch `feat/phase-3-application`, PR #8 DRAFT, not merged. Lab for kodek
   - **After enabling, connections opened before enforcement failed once** per client -> server pair: `frontend` -> `productcatalogservice` "reset by peer", `frontend` -> `shippingservice` "EOF", `checkoutservice` -> `productcatalogservice` "failed to get product". The policies were correct; the causes were the old gRPC connections.
   - Fix: rolling restart of the Deployments one at a time (pod slots), `dev` then `prod`. The `prod` loop stopped after `frontend`; `paymentservice`, `productcatalogservice` and `shippingservice` were restarted by hand. Redis was not restarted. No Pending pods, Argo not-ok 0.
   - After the restarts, add to cart + place order worked first time on `/dev/` ($27.48) and `/` ($36.47). Probe deleted.
+  - Rechecked at 15:51 with enforcement on: 25 apps Synced+Healthy, 43 pods all ready, admin `/argocd/` 200.
   - **Lessons:** (1) enable enforcement when nodes are created, or pair it with a rolling restart; (2) only the client workloads need restarting, they hold the connections (leaf services don't); (3) **reset/EOF = stale connection, timeout = policy block.**
 - The admin IP had changed since the previous lab (ISP rotation); `up` detected the new one and the owner confirmed it against the browser. No address is recorded here.
 
