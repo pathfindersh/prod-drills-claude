@@ -13,3 +13,5 @@ node_volume_type = "gp2"
 node_volume_size = 20
 # Evidence for why the playground checker deletes clusters (scripts/checker-audit.sh).
 cluster_log_types = ["audit"]
+# NetworkPolicy enforcement, set before nodes join (scripts/cni-prefix-delegation.sh).
+enable_network_policy = true

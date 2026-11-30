@@ -89,6 +89,16 @@ variable "use_custom_elb_ebs_policy" {
   default     = false
 }
 
+variable "enable_network_policy" {
+  type        = bool
+  description = <<-EOT
+    Enforce Kubernetes NetworkPolicy with the VPC CNI. Applied by terraform_data.cni_prefix BEFORE the node
+    group exists, so pods are enforced from their first start. Switching it on for a running cluster needs a
+    restart of client workloads. true for kodekloud and personal.
+  EOT
+  default     = false
+}
+
 variable "enable_prefix_delegation" {
   type        = bool
   description = <<-EOT

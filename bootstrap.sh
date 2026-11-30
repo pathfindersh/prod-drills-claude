@@ -383,10 +383,12 @@ cmd_up() {
   kube_ctx_ok || die "kubectl context is not $CLUSTER_NAME after update-kubeconfig"
   step_done "kubeconfig"
 
-  step_start "VPC CNI prefix delegation (idempotent; Terraform already did it before the nodes)"
+  step_start "VPC CNI settings (idempotent; Terraform already applied them before the nodes)"
   local pd; pd="$(grep -E '^enable_prefix_delegation' "$TFVARS" | grep -Eo 'true|false' || true)"; pd="${pd:-false}"
-  info "enable_prefix_delegation=$pd (from $(basename "$TFVARS"))"
-  CLUSTER_NAME="$CLUSTER_NAME" REGION="$REGION" ENABLE_PREFIX_DELEGATION="$pd" "$ROOT/scripts/cni-prefix-delegation.sh"
+  local np; np="$(grep -E '^enable_network_policy' "$TFVARS" | grep -Eo 'true|false' || true)"; np="${np:-false}"
+  info "enable_prefix_delegation=$pd enable_network_policy=$np (from $(basename "$TFVARS"))"
+  CLUSTER_NAME="$CLUSTER_NAME" REGION="$REGION" ENABLE_PREFIX_DELEGATION="$pd" ENABLE_NETWORK_POLICY="$np" \
+    "$ROOT/scripts/cni-prefix-delegation.sh"
   step_done "cni prefix"
 
   step_start "waiting for nodes Ready (timeout 10m)"

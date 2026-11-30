@@ -149,6 +149,7 @@ resource "terraform_data" "cni_prefix" {
   triggers_replace = [
     aws_eks_cluster.this.endpoint,
     var.enable_prefix_delegation,
+    var.enable_network_policy,
     filesha256("${path.module}/../../scripts/cni-prefix-delegation.sh"),
   ]
 
@@ -158,6 +159,7 @@ resource "terraform_data" "cni_prefix" {
       CLUSTER_NAME             = aws_eks_cluster.this.name
       REGION                   = var.region
       ENABLE_PREFIX_DELEGATION = tostring(var.enable_prefix_delegation)
+      ENABLE_NETWORK_POLICY    = tostring(var.enable_network_policy)
     }
   }
 

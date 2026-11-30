@@ -8,3 +8,5 @@ node_count         = 3
 enable_prefix_delegation = true
 node_volume_type = "gp3"
 node_volume_size = 30
+# NetworkPolicy enforcement, set before nodes join (scripts/cni-prefix-delegation.sh).
+enable_network_policy = true
