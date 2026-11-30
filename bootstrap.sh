@@ -16,8 +16,7 @@ TF_DIR="$ROOT/infra/terraform"
 STATE_DIR="$TF_DIR/.state"           # kodekloud: one local state file per AWS account
 RUN_DIR="$ROOT/.bootstrap"           # git-ignored session bookkeeping
 CLUSTER_NAME="demo-eks"              # must match var.cluster_name (playground-fixed)
-SESSION_LIMIT_MIN=120
-WARN_AT_MIN=105                      # 1h45m
+WARN_BEFORE_END_MIN=15               # reminder, and `up` refuses new work, this close to the end
 UP_BUDGET_MIN=30
 
 # ---------- helpers ----------
@@ -92,10 +91,22 @@ cmd_check() {
 }
 
 # ---------- session timer ----------
+# LAB_SESSION_MINUTES: how long this lab session lasts, counted from the first `up`. Default 180 for
+# kodekloud, 0 (no timer) for personal. If the playground clock started before your first `up`, pass
+# the minutes that are LEFT.
+SESSION_LIMIT_MIN=0
+WARN_AT_MIN=0
+session_config() {
+  local def=180
+  [ "$ENV_NAME" = personal ] && def=0
+  SESSION_LIMIT_MIN="${LAB_SESSION_MINUTES:-$def}"
+  [[ "$SESSION_LIMIT_MIN" =~ ^(0|[1-9][0-9]*)$ ]] || die "LAB_SESSION_MINUTES must be a whole number of minutes (0 = no timer), got '$SESSION_LIMIT_MIN'"
+  WARN_AT_MIN=$(( SESSION_LIMIT_MIN > WARN_BEFORE_END_MIN ? SESSION_LIMIT_MIN - WARN_BEFORE_END_MIN : 0 ))
+}
 session_start_file="$RUN_DIR/session_start"
-session_mark() { # start the clock once; re-running up must not reset it (stale marks >2h are replaced)
+session_mark() { # start the clock once; re-running up must not reset it (marks older than a session are replaced)
   mkdir -p "$RUN_DIR"
-  if [ ! -f "$session_start_file" ] || [ "$(session_elapsed_min)" -ge "$SESSION_LIMIT_MIN" ]; then
+  if [ ! -f "$session_start_file" ] || { [ "$SESSION_LIMIT_MIN" -gt 0 ] && [ "$(session_elapsed_min)" -ge "$SESSION_LIMIT_MIN" ]; }; then
     date +%s >"$session_start_file"
   fi
 }
@@ -104,6 +115,7 @@ session_elapsed_min() {
   echo $(( ($(date +%s) - $(cat "$session_start_file")) / 60 ))
 }
 session_guard() { # $1 = "block" to refuse when past the warning mark
+  [ "$SESSION_LIMIT_MIN" -gt 0 ] || return 0
   local m; m="$(session_elapsed_min)"
   if [ "$m" -ge "$WARN_AT_MIN" ]; then
     echo "${c_red}!! ${m} min into a ${SESSION_LIMIT_MIN}-min session. Commit and push your work NOW, then run: ./bootstrap.sh down --env <env>${c_off}" >&2
@@ -111,10 +123,12 @@ session_guard() { # $1 = "block" to refuse when past the warning mark
   fi
 }
 start_reminder() { # detached timer that nags the terminal at the warning mark
+  [ "$SESSION_LIMIT_MIN" -gt 0 ] || return 0
   local left=$(( (WARN_AT_MIN - $(session_elapsed_min)) * 60 ))
   [ "$left" -gt 0 ] || return 0
   [ -w /dev/tty ] || return 0
-  ( sleep "$left"; printf '\n\a%s!! 1h45m reached: git push your work, then ./bootstrap.sh down --env <env>%s\n' "$c_red" "$c_off" >/dev/tty ) \
+  info "Reminder armed for $(date -d "@$(( $(date +%s) + left ))" +%H:%M 2>/dev/null || echo "in $((left/60)) min"), ${WARN_BEFORE_END_MIN} min before the session ends. Push your work, then run down."
+  ( sleep "$left"; printf '\n\a%s!! %s min left in the session: git push your work, then ./bootstrap.sh down --env <env>%s\n' "$c_red" "$WARN_BEFORE_END_MIN" "$c_off" >/dev/tty ) \
     >/dev/null 2>&1 &
   disown || true
 }
@@ -318,7 +332,7 @@ argo_howto() {
 cmd_up() {
   parse_env "$@"; resolve_region
   cmd_check
-  session_mark; session_guard block
+  session_config; session_mark; session_guard block
   confirm_identity "up"
   trap 'echo; warn "interrupted - re-run ./bootstrap.sh up --env '"$ENV_NAME"' (idempotent)"' INT
   SECONDS=0
@@ -369,7 +383,6 @@ cmd_up() {
   info "up finished in ${total}m$((SECONDS%60))s"
   [ "$total" -le "$UP_BUDGET_MIN" ] || warn "up took ${total} min, budget is ${UP_BUDGET_MIN}"
   start_reminder
-  info "Reminder armed for 1h45m after session start. Push your work before then, then run down."
 }
 
 # ---------- down ----------
@@ -560,7 +573,7 @@ cmd_down() {
   confirm_identity "down"
   trap cleanup_kubeconfig EXIT
   SECONDS=0
-  session_guard
+  session_config; session_guard
 
   local cs gone=0; cs="$(cluster_state)"
   case "$cs" in
@@ -687,6 +700,7 @@ cmd_status() {
   resolve_region
   local ident; ident="$(aws sts get-caller-identity --output json)" || die "no AWS credentials"
   echo "Account: $(jq -r .Account <<<"$ident")  Region: $REGION"
+  session_config
   echo "Session: $(session_elapsed_min) min elapsed of $SESSION_LIMIT_MIN (warn at $WARN_AT_MIN)"
   session_guard
   local st; st="$(aws eks describe-cluster --region "$REGION" --name "$CLUSTER_NAME" --query 'cluster.[status,version]' --output text 2>/dev/null || true)"
