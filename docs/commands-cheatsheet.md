@@ -46,7 +46,7 @@ gh api repos/pathfindersh/prod-drills-claude/branches/main/protection \
 ./bootstrap.sh down --env kodekloud       # delete LB Services + PVCs, wait, terraform destroy, clean kubeconfig
 ```
 
-`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. `status` is not yet verified.
+`check`, `up --env kodekloud` (10m55s) and `down --env kodekloud` (5m06s) are verified end to end with no manual steps. `status` is verified (2026-11-30, with the CPU credit section).
 
 Exit codes of `bootstrap.sh` (check with `echo $?`):
 
@@ -172,6 +172,15 @@ Both checks also run at the start of `scripts/validate-platform.sh`; the IP chec
 
 ## Playground checker evidence (kodekloud has EKS audit logging on)
 ```bash
-scripts/checker-audit.sh   # checker's Kubernetes API calls -> ~/checker-audit.tsv (exit 3: none, prints usernames). Not yet run on real logs
+scripts/checker-audit.sh   # checker's Kubernetes API calls -> ~/checker-audit.tsv (exit 3: none, prints usernames). Run on real logs (16 events)
 ```
 Because the log group `/aws/eks/demo-eks/cluster` is kept on purpose, `down` on kodekloud is expected to end with exit 3 and name it.
+```bash
+CHECKER_SNAPSHOTS=0 ./bootstrap.sh up --env kodekloud   # switch the pod snapshots off (default on for kodekloud)
+cat ~/checker-snapshots/<account>/snapshot.log          # what the background snapshots did
+scripts/test-snapshot.sh                                # offline stub test
+```
+```bash
+./bootstrap.sh status       # now also prints each node's CPU credit mode, balance and CPU%
+scripts/test-cpu-credits.sh # offline stub test
+```
